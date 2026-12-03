@@ -8,6 +8,56 @@
 
 ---
 
+## 目录结构：前端与后端源码已分离
+
+```text
+agent/
+├─ backend/                  Java Spring Boot 后端
+│  ├─ pom.xml
+│  ├─ src/main/java/         后端 Java 源码
+│  ├─ src/main/resources/    后端配置与构建后的前端静态资源
+│  ├─ agents/                动态智能体 JSON 配置
+│  ├─ docs/                  RAG 知识库文档
+│  ├─ eval/                  评估集与评估结果
+│  └─ models/                本地模型配置（含 API Key，已忽略提交）
+└─ frontend/                 Vue 3 + Vite 前端源码
+   ├─ index.html             Vite HTML 入口
+   ├─ vite.config.js         开发代理与构建输出配置
+   ├─ package.json
+   └─ src/
+      ├─ App.vue
+      ├─ main.js
+      ├─ api.js
+      ├─ styles.css
+      └─ components/*.vue
+```
+
+前端是标准 Vue 单文件组件工程，源码均为 `.vue` 文件。构建产物会输出到：
+
+```text
+backend/src/main/resources/static/
+```
+
+因此 Java 服务启动后仍然只需要访问：
+
+```text
+http://localhost:8080
+```
+
+开发调试 Vue 时可以单独启动前端：
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+前端开发地址为 `http://localhost:5173`，Vite 会把 `/api` 请求代理到 `http://localhost:8080`。
+
+> 下面提到的 `docs/`、`eval/`、`agents/`、`models/` 目录，现在均位于 `backend/` 下。
+
+---
+
 ## 一、准备工作（首次需联网）
 
 ### 1. 安装 JDK 17+ 与 Maven
@@ -39,7 +89,7 @@ ollama list
 ## 二、启动与运行
 
 ```bash
-cd java-ai-rag-project
+cd backend
 mvn spring-boot:run
 ```
 
@@ -66,7 +116,7 @@ curl -X POST http://localhost:8080/api/rag/eval
 
 服务启动后，**浏览器打开 `http://localhost:8080/`** 即可看到控制台页面，不用再手敲 curl。
 
-纯静态页面（`src/main/resources/static/`），原生 HTML/CSS/JS，无 npm、无构建步骤、无第三方依赖，随 Spring Boot 一起打包。当前**未做登录**，按「一人一机本地运行」的前提设计，后续需要时再加。
+前端源码位于 `frontend/src/components/*.vue`，是 Vue 3 + Vite 单文件组件工程；构建后的静态资源位于 `backend/src/main/resources/static/`，随 Spring Boot 一起打包。当前**未做登录**，按「一人一机本地运行」的前提设计，后续需要时再加。
 
 页面分三栏，功能与后端接口一一对应：
 
@@ -83,7 +133,48 @@ curl -X POST http://localhost:8080/api/rag/eval
 
 > 页面已内置 Ollama 未启动时的友好报错提示。问答、入库、评估都依赖 Ollama；而打开页面、查看智能体/工具列表、热更新配置不需要 Ollama。修改 JSON 后记得点「重载」或调用 reload 接口。
 
-静态资源文件：`index.html`（结构）、`app.css`（样式）、`app.js`（交互）、`favicon.svg`（图标）。
+前端用 **Vue 3 + Vite + `.vue` 单文件组件**。源码入口是 `frontend/index.html` 与 `frontend/src/main.js`，页面组件在 `frontend/src/components/`。执行 `npm run build` 后，产物输出到 `backend/src/main/resources/static/`，Java 启动后从 `http://localhost:8080` 直接访问。
+
+---
+
+## 二·补充二：页面配置模型与 API Key（本地/云端动态切换）
+
+页面「模型配置」标签可以新增、编辑、删除模型，**API Key 直接在页面上填**，改完立即生效，不用重启服务、不用改配置文件。
+
+### 两种 provider
+
+| provider | 用途 | 必填项 |
+|---|---|---|
+| `ollama` | 本地免费模型 | baseUrl（默认 `http://localhost:11434`）、model（如 `qwen2.5:7b`），无需 Key |
+| `openai` | OpenAI 兼容端点：DeepSeek / 通义千问 / OpenAI 官方 | baseUrl、apiKey、model |
+
+常见端点：
+- DeepSeek：`baseUrl=https://api.deepseek.com`，`model=deepseek-chat`
+- 通义千问 DashScope：`baseUrl=https://dashscope.aliyuncs.com/compatible-mode/v1`，`model=qwen-plus`
+- OpenAI：`baseUrl=https://api.openai.com/v1`，`model=gpt-4o-mini`
+
+### 怎么用
+
+1. 页面切到「模型配置」→ 点「新增」→ 选类型、填地址和 Key → 保存。
+2. 勾选「设为默认」则所有未指定模型的智能体都用它；也可以只让某个专家用云端：在 `agents/*.json` 里加 `"modelConfigId": "deepseek"` 后重载。
+3. 主管本身用哪个模型由 `application.yml` 的 `agent.supervisor.model-config-id` 决定（留空用默认模型）。**没装 Ollama 时，建议把主管也指到云端模型**，否则主管第一步就连不上本地服务。
+
+### 接口（页面就是调这些）
+
+```bash
+curl http://localhost:8080/api/models                    # 列表（API Key 脱敏，只显示后4位）
+curl -X POST http://localhost:8080/api/models -H "Content-Type: application/json" \
+  -d '{"id":"deepseek","name":"DeepSeek","provider":"openai","baseUrl":"https://api.deepseek.com","apiKey":"sk-xxx","model":"deepseek-chat","defaultModel":true,"enabled":true}'
+curl -X DELETE http://localhost:8080/api/models/deepseek # 删除
+curl -X POST http://localhost:8080/api/models/reload     # 手动改文件后重新加载
+```
+
+### 安全与边界
+
+- API Key **明文保存在 `models/models.json`**，该目录已写入 `.gitignore`，不会提交到 Git。页面列表只返回脱敏值（`****后4位`）；编辑时保持脱敏值不变就不会覆盖真 Key。
+- 这是本地单机工具的便利设计。**若要对外开放端口，必须先补鉴权**，否则任何人都能通过接口读到配置。
+- **Embedding（文档入库/检索）仍走 Ollama 的 `nomic-embed-text`**，与聊天模型解耦。聊天切到云端后，向量化那步依旧需要本地 Ollama（或后续单独配置云端 Embedding）。
+- 实现上排除了 Spring AI 的 OpenAI 自动装配（`spring.autoconfigure.exclude`），由 `ModelRouter` 按配置现场构建 `ChatModel`，避免与 Ollama 出现两个 ChatModel Bean 冲突。
 
 ---
 
@@ -125,7 +216,7 @@ curl -X POST http://localhost:8080/api/agents/invoke/rag_expert \
 
 ### 动态配置的边界
 
-- **能改**：提示词、描述、模型、温度、挂哪些工具、启用与否。
+- **能改**：提示词、描述、用哪个模型（本地/云端）、温度、挂哪些工具、启用与否。
 - **改不出来**：工具背后的 Java 能力。新增能力要在 `ToolRegistry` 注册方法，再在 JSON 的 `tools` 里引用。
 - **`description` 决定路由质量**：主管只读 description 决定派谁，要写清「什么情况下用」。
 

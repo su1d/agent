@@ -1,0 +1,65 @@
+spring:
+  application:
+    name: java-ai-rag-project
+  # 排除 OpenAI 的 ChatModel/Embedding 自动装配：
+  # 云端模型由 ModelRouter 按页面配置现场构建，避免与 Ollama 产生两个 ChatModel Bean 冲突
+  autoconfigure:
+    exclude:
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+  ai:
+    ollama:
+      # 本地 Ollama 服务地址，首次拉取模型后即可断网运行
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      chat:
+        options:
+          model: ${OLLAMA_CHAT_MODEL:qwen2.5:7b}
+          temperature: 0.3
+          timeout: 120s
+      embedding:
+        options:
+          model: ${OLLAMA_EMBEDDING_MODEL:nomic-embed-text}
+
+# 第二阶段 RAG 可调参数：分块大小 / Top-K / 相似度阈值
+rag:
+  # 知识库文档目录（项目根目录下的相对路径）
+  docs-path: docs
+  # 分块大小（token 数），常见 500~1000；块太大噪声多，块太小语义断
+  chunk-size: 800
+  # 分块重叠（token 数），常见为 chunk-size 的 10%~20%
+  chunk-overlap: 120
+  # 检索返回的文档块数量
+  top-k: 4
+  # 相似度阈值：Ollama + nomic-embed-text 建议 0.35 起步，用评估集校准
+  similarity-threshold: 0.35
+  # 评估集 CSV 路径
+  eval-cases-path: eval/eval-cases.csv
+  # 评估结果输出路径
+  eval-result-path: eval/eval-result.csv
+
+# 动态多智能体配置
+agent:
+  # 智能体定义文件的存放目录（相对项目根目录），支持运行时 reload
+  definitions-path: agents
+  supervisor:
+    # 主管一次任务最多调用几个专家，硬护栏，防死循环与 token 失控
+    max-iterations: 3
+    # 主管使用哪个模型配置（对应 models.json 里的 id）；留空用默认模型
+    model-config-id: ""
+
+# 模型中心：页面可配置模型与 API Key，持久化到该文件
+model:
+  config-path: models/models.json
+
+server:
+  port: 8080
+
+logging:
+  level:
+    com.example.rag: INFO
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level [%logger{36}] - %msg%n"

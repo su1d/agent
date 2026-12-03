@@ -12,6 +12,7 @@
 
 ```text
 agent/
+├─ pom.xml                   多模块父工程（聚合 + 统一版本管理）
 ├─ backend/                  Java Spring Boot 后端
 │  ├─ pom.xml
 │  ├─ src/main/java/         后端 Java 源码
@@ -55,6 +56,26 @@ npm run dev
 前端开发地址为 `http://localhost:5173`，Vite 会把 `/api` 请求代理到 `http://localhost:8080`。
 
 > 下面提到的 `docs/`、`eval/`、`agents/`、`models/` 目录，现在均位于 `backend/` 下。
+
+### 根 pom：多模块父工程
+
+外层 `pom.xml` 是 Maven 父工程（`packaging=pom`），作用：
+
+- 统一管理 Spring Boot、Spring AI 版本；
+- 在 `<modules>` 中聚合 `backend`；
+- 后续要扩展多个服务时，新建服务目录（目录里放自己的 `pom.xml`），并在根 `pom.xml` 的 `<modules>` 里加一行：
+
+```xml
+<module>新服务目录名</module>
+```
+
+`frontend` 是 Vue 工程，不进入 Maven 聚合，由 IDEA 作为 Web 模块单独识别。
+
+在根目录即可构建整个后端：
+
+```bash
+mvn clean package -DskipTests
+```
 
 ---
 

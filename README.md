@@ -62,6 +62,85 @@ curl -X POST http://localhost:8080/api/rag/eval
 
 ---
 
+## 二·补充：Web 控制台页面（新增）
+
+服务启动后，**浏览器打开 `http://localhost:8080/`** 即可看到控制台页面，不用再手敲 curl。
+
+纯静态页面（`src/main/resources/static/`），原生 HTML/CSS/JS，无 npm、无构建步骤、无第三方依赖，随 Spring Boot 一起打包。当前**未做登录**，按「一人一机本地运行」的前提设计，后续需要时再加。
+
+页面分三栏，功能与后端接口一一对应：
+
+| 区域 | 功能 | 对应接口 |
+|---|---|---|
+| 左侧 · 智能体 | 列出当前启用的专家，点卡片切到「指定专家」模式 | `GET /api/agents` |
+| 左侧 · 重载 | 改完 `agents/*.json` 后点一下热更新，无需重启 | `POST /api/agents/reload` |
+| 左侧 · 快捷操作 | 文档入库、批量评估、清空向量库 | `POST /api/rag/{ingest,eval,clear}` |
+| 中间 · 对话 | 主管路由 / 知识库 / 指定专家三种模式，Enter 发送 | `POST /api/agents/ask`、`/api/rag/ask`、`/api/agents/invoke/{id}` |
+| 中间 · 结果展示 | 专家调用徽章、知识库出处与相似度、评估汇总与明细表 | 接口返回值直接渲染 |
+| 右侧 · 面板 | 已注册工具、选中专家的完整配置、运行日志 | `GET /api/agents/tools` |
+
+使用顺序建议：先点「文档入库」→ 在「知识库」模式问 `X200 的工作电压是多少？`（应返回 220V 和出处）→ 再切「主管路由」体验自动选专家 → 最后跑「批量评估」看汇总。
+
+> 页面已内置 Ollama 未启动时的友好报错提示。问答、入库、评估都依赖 Ollama；而打开页面、查看智能体/工具列表、热更新配置不需要 Ollama。修改 JSON 后记得点「重载」或调用 reload 接口。
+
+静态资源文件：`index.html`（结构）、`app.css`（样式）、`app.js`（交互）、`favicon.svg`（图标）。
+
+---
+
+## 二·补充：动态多智能体（新增）
+
+原有 `/api/rag/*` 全部保留可用。新增的多智能体能力采用「主管—工人」拓扑，智能体定义放在 `agents/*.json`，**改配置不用改代码、不用重新打包**。
+
+### 接口一览
+
+```bash
+# 1) 查看当前启用的智能体（含提示词、工具、温度）
+curl http://localhost:8080/api/agents
+
+# 2) 查看可用的 Java 工具（配置只能引用这里出现的名字）
+curl http://localhost:8080/api/agents/tools
+
+# 3) 热更新：改完 agents/*.json 后调用一次即生效，无需重启
+curl -X POST http://localhost:8080/api/agents/reload
+
+# 4) 主管路由：自动选专家 → 执行 → 汇总，返回 agentsCalled 便于核验
+curl -X POST http://localhost:8080/api/agents/ask \
+  -H "Content-Type: application/json" \
+  -d "{\"question\":\"X200 的工作电压是多少？\"}"
+
+# 5) 直接调用指定专家，绕过主管，调试单个智能体时用
+curl -X POST http://localhost:8080/api/agents/invoke/rag_expert \
+  -H "Content-Type: application/json" \
+  -d "{\"question\":\"X200 的工作电压是多少？\"}"
+```
+
+### 三个内置专家
+
+| id | 用途 | 工具 |
+|---|---|---|
+| `rag_expert` | 产品手册事实性问题 | `rag_search` |
+| `calc_expert` | 数值计算 | `calculator` |
+| `general_expert` | 文本润色与整理 | 无 |
+| `policy_expert` | 售后政策类问题 | `rag_search` |
+
+### 动态配置的边界
+
+- **能改**：提示词、描述、模型、温度、挂哪些工具、启用与否。
+- **改不出来**：工具背后的 Java 能力。新增能力要在 `ToolRegistry` 注册方法，再在 JSON 的 `tools` 里引用。
+- **`description` 决定路由质量**：主管只读 description 决定派谁，要写清「什么情况下用」。
+
+配置格式、字段说明和新增示例见 `agents/README.md`。
+
+### 三道护栏（对应第三阶段/第四阶段的工程要求）
+
+1. **最大调用次数**：`agent.supervisor.max-iterations`（默认 3），硬限制防死循环与 token 失控。
+2. **失败降级**：Worker 抛错时把错误回灌给主管，让它换专家或改写问题重试，而不是整个请求崩掉。
+3. **调用可追溯**：`/api/agents/ask` 返回 `agentsCalled`，日志里记录每次专家调用，出问题能回放。
+
+> 注意：主管路由与专家调用都依赖 Ollama 正在运行且模型已拉取。如果只验证配置与热更新，不需要 Ollama——`GET /api/agents` 和 `POST /api/agents/reload` 可以离线跑。
+
+---
+
 ## 三、代码结构与七步流程对照
 
 | 文件 | 对应步骤 | 作用 |
@@ -74,6 +153,14 @@ curl -X POST http://localhost:8080/api/rag/eval
 | `controller/RagController.java` | 接口层 | `/api/rag/{health,ingest,ask,eval,clear}` |
 | `docs/产品手册示例.md` | 知识库 | 示例文档 |
 | `eval/eval-cases.csv` | 评估集 | 30 个示例问题（事实/多跳/边界/拒答四类） |
+| `agent/model/AgentDefinition.java` | 多智能体 | 智能体配置模型，对应 `agents/*.json` |
+| `agent/config/AgentRegistry.java` | 多智能体 | 配置扫描与热更新 |
+| `agent/config/ToolRegistry.java` | 多智能体 | Java 工具注册（配置的能力边界） |
+| `agent/service/AgentFactory.java` | 多智能体 | 按配置现场构建 ChatClient |
+| `agent/service/SupervisorService.java` | 多智能体 | 主管路由 + Worker 执行 + 汇总 + 护栏 |
+| `agent/controller/AgentController.java` | 多智能体 | `/api/agents/*` 接口 |
+| `agents/*.json` | 多智能体 | 智能体定义（改这里就能改行为） |
+| `static/index.html` / `app.css` / `app.js` | 前端页面 | Web 控制台，对接上面所有接口 |
 
 ---
 
@@ -141,6 +228,12 @@ spring:
 
 **Q：为什么用 SimpleVectorStore 而不是直接上 PGVector？**
 一人一机阶段先跑通闭环最重要，少装一个 Docker 就少一类环境故障。需要持久化或数据量变大时再按第五节切换。
+
+**Q：Web 页面需要登录吗？**
+当前不需要，直接访问 `http://localhost:8080/`。这是本地单机工具，登录功能留待后续接入；真要对外开放时，务必先补鉴权再暴露端口。
+
+**Q：改了前端 JS/CSS，页面没变化？**
+浏览器缓存导致，按 Ctrl+F5 强制刷新；IDEA 里改静态资源一般不用重启服务，打包进 JAR 时需要重新 `mvn package`。
 
 **Q：本文档里的依赖版本会过时吗？**
 会。框架迭代快，升级时只改 `pom.xml` 中的 `<spring-ai.version>`（当前 1.1.4 稳定线），并对照官方文档核对 artifactId 与配置键。

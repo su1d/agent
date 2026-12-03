@@ -31,6 +31,14 @@ rag:
   # 评估结果输出路径
   eval-result-path: eval/eval-result.csv
 
+# 动态多智能体配置
+agent:
+  # 智能体定义文件的存放目录（相对项目根目录），支持运行时 reload
+  definitions-path: agents
+  supervisor:
+    # 主管一次任务最多调用几个专家，硬护栏，防死循环与 token 失控
+    max-iterations: 3
+
 server:
   port: 8080
 
